@@ -1,0 +1,81 @@
+name: Rebuild Index
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'skills/**'
+      - 'config/**'
+  repository_dispatch:
+    types: [skills-updated]
+  workflow_dispatch:
+    inputs:
+      full_rebuild:
+        description: 'Force full rebuild'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+          fetch-depth: 0
+
+      - name: Install Rust
+        uses: dtolnay/rust-action@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: openskills-runtime
+
+      - name: Install openskills CLI
+        run: |
+          # Option 1: Download from releases (when available)
+          # curl -L https://github.com/openskills/openskills/releases/latest/download/openskills-linux -o openskills
+          # chmod +x openskills
+
+          # Option 2: Build from source
+          git clone --depth 1 https://github.com/openskills/openskills.git /tmp/openskills
+          cd /tmp/openskills/openskills-runtime
+          cargo build --release
+          cp target/release/openskills $GITHUB_WORKSPACE/openskills
+          chmod +x $GITHUB_WORKSPACE/openskills
+
+      - name: Rebuild index.db
+        run: |
+          ./openskills registry build-index \
+            --skills-dir skills/ \
+            --config config/registry.toml \
+            --output index.db
+
+      - name: Generate checksums
+        run: |
+          sha256sum index.db > index.db.sha256
+
+      - name: Commit index changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add index.db index.db.sha256
+          if git diff --cached --quiet; then
+            echo "No changes to index"
+          else
+            git commit -m "chore: rebuild index.db [skip ci]"
+            git push
+          fi
+
+      - name: Upload index artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: index-db
+          path: |
+            index.db
+            index.db.sha256

@@ -1,0 +1,43 @@
+# OpenSkills Registry Configuration
+# This file defines the registry metadata and settings
+
+[registry]
+# Unique name for this registry
+name = "openskills-public"
+# Display name shown in CLI
+display_name = "OpenSkills Public Registry"
+# Description of this registry
+description = "Official public skill registry for OpenSkills"
+# Base URL for serving index.db and skill packages
+# For GitHub: https://raw.githubusercontent.com/{owner}/{repo}/{branch}
+url = "https://raw.githubusercontent.com/openskills/openskills-registry/main"
+# Registry format version
+version = "1.0.0"
+# Maintainer contact
+maintainer = "OpenSkills Contributors"
+
+[index]
+# Path to SQLite index database (relative to repo root)
+path = "index.db"
+# Schema version
+schema_version = 2
+
+[verification]
+# Whether skills require explicit verification
+require_approval = true
+# Minimum maintainer approvals for verified status
+min_approvals = 1
+# Labels that grant verified status
+verified_labels = ["verified", "official"]
+
+[skills]
+# Directory containing skill packages
+directory = "skills"
+# Required fields in SKILL.md frontmatter
+required_fields = ["name", "description"]
+# Maximum description length
+max_description_length = 1024
+# Skill name validation pattern
+name_pattern = "^[a-z][a-z0-9-]{0,63}$"
+# Reserved name prefixes (cannot be used by community)
+reserved_prefixes = ["anthropic-", "claude-", "openai-", "test-", "_"]

@@ -1,0 +1,139 @@
+name: PR Skill Validation
+
+on:
+  pull_request:
+    paths:
+      - 'skills/**'
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Get changed skills
+        id: changed
+        run: |
+          CHANGED=$(git diff --name-only origin/${{ github.base_ref }}...HEAD \
+            | grep '^skills/' \
+            | cut -d'/' -f2 \
+            | sort -u \
+            | tr '\n' ' ')
+          echo "skills=$CHANGED" >> $GITHUB_OUTPUT
+          echo "Changed skills: $CHANGED"
+
+      - name: Install Rust
+        if: steps.changed.outputs.skills != ''
+        uses: dtolnay/rust-action@stable
+
+      - name: Cache Rust dependencies
+        if: steps.changed.outputs.skills != ''
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install openskills CLI
+        if: steps.changed.outputs.skills != ''
+        run: |
+          git clone --depth 1 https://github.com/openskills/openskills.git /tmp/openskills
+          cd /tmp/openskills/openskills-runtime
+          cargo build --release
+          cp target/release/openskills $GITHUB_WORKSPACE/openskills
+          chmod +x $GITHUB_WORKSPACE/openskills
+
+      - name: Validate skills
+        if: steps.changed.outputs.skills != ''
+        id: validate
+        run: |
+          ERRORS=""
+          SUCCESS=""
+          for skill in ${{ steps.changed.outputs.skills }}; do
+            echo "Validating: skills/$skill"
+            if ./openskills validate "skills/$skill" 2>&1; then
+              SUCCESS="$SUCCESS\n- $skill: PASSED"
+            else
+              ERRORS="$ERRORS\n- $skill: FAILED"
+            fi
+          done
+
+          echo "success<<EOF" >> $GITHUB_OUTPUT
+          echo -e "$SUCCESS" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+          echo "errors<<EOF" >> $GITHUB_OUTPUT
+          echo -e "$ERRORS" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+          if [ -n "$ERRORS" ]; then
+            echo "has_errors=true" >> $GITHUB_OUTPUT
+          else
+            echo "has_errors=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Check for name conflicts
+        if: steps.changed.outputs.skills != ''
+        run: |
+          for skill in ${{ steps.changed.outputs.skills }}; do
+            SKILL_MD="skills/$skill/SKILL.md"
+            if [ -f "$SKILL_MD" ]; then
+              # Extract name from YAML frontmatter
+              NAME=$(sed -n '/^---$/,/^---$/p' "$SKILL_MD" | grep '^name:' | sed 's/name: *//')
+
+              # Check name matches directory
+              if [ "$NAME" != "$skill" ]; then
+                echo "ERROR: Skill name '$NAME' doesn't match directory '$skill'"
+                exit 1
+              fi
+
+              # Check reserved prefixes
+              for prefix in "anthropic-" "claude-" "openai-" "test-" "_"; do
+                if [[ "$NAME" == ${prefix}* ]]; then
+                  echo "ERROR: Skill name '$NAME' uses reserved prefix '$prefix'"
+                  exit 1
+                fi
+              done
+            fi
+          done
+
+      - name: Post validation comment
+        if: steps.changed.outputs.skills != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const hasErrors = '${{ steps.validate.outputs.has_errors }}' === 'true';
+            const success = `${{ steps.validate.outputs.success }}`;
+            const errors = `${{ steps.validate.outputs.errors }}`;
+
+            let body = '## Skill Validation Results\n\n';
+
+            if (success.trim()) {
+              body += '### Passed\n' + success + '\n\n';
+            }
+
+            if (errors.trim()) {
+              body += '### Failed\n' + errors + '\n\n';
+              body += '> Please fix the validation errors and push again.\n';
+            }
+
+            if (!hasErrors) {
+              body += '**All validations passed.**\n\n';
+              body += 'Note: Skills submitted via PR will be marked as **unverified** until reviewed by maintainers.';
+            }
+
+            github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: body
+            });
+
+      - name: Fail if validation errors
+        if: steps.validate.outputs.has_errors == 'true'
+        run: exit 1
